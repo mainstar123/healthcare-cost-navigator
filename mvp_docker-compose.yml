@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  # PostgreSQL for structured data
+  postgresql:
+    image: postgres:15
+    container_name: healthcare_postgresql_mvp
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: healthcare
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgresql_data:/var/lib/postgresql/data
+
+  # FastAPI MVP Application
+  mvp_app:
+    build:
+      context: .
+      dockerfile: mvp_Dockerfile
+    container_name: healthcare_mvp_app
+    restart: unless-stopped
+    environment:
+      - POSTGRES_HOST=postgresql
+      - POSTGRES_DB=healthcare
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=password
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgresql
+    volumes:
+      - ./sample_prices_ny.csv:/app/sample_prices_ny.csv:ro
+
+volumes:
+  postgresql_data:

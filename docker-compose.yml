@@ -1,0 +1,127 @@
+version: '3.8'
+
+services:
+  # MongoDB for source data
+  mongodb:
+    image: mongo:7.0
+    container_name: healthcare_mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password
+      MONGO_INITDB_DATABASE: healthcare
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+      - ./data_collection_pipeline/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+
+  # PostgreSQL for structured data
+  postgresql:
+    image: postgres:15
+    container_name: healthcare_postgresql
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: healthcare
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgresql_data:/var/lib/postgresql/data
+      - ./feature_pipeline/migrations:/docker-entrypoint-initdb.d:ro
+
+  # RabbitMQ for message queue
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: healthcare_rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: password
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  # Redis for caching and vector storage
+  redis:
+    image: redis:7.2-alpine
+    container_name: healthcare_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  # Data Collection Pipeline
+  data_collection:
+    build:
+      context: .
+      dockerfile: data_collection_pipeline/Dockerfile
+    container_name: healthcare_data_collection
+    restart: unless-stopped
+    environment:
+      - MONGODB_URI=mongodb://admin:password@mongodb:27017/healthcare?authSource=admin
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_USER=admin
+      - RABBITMQ_PASS=password
+      - RABBITMQ_QUEUE=healthcare_changes
+    depends_on:
+      - mongodb
+      - rabbitmq
+    volumes:
+      - ./data:/app/data:ro
+
+  # Feature Pipeline
+  feature_pipeline:
+    build:
+      context: .
+      dockerfile: feature_pipeline/Dockerfile
+    container_name: healthcare_feature_pipeline
+    restart: unless-stopped
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_USER=admin
+      - RABBITMQ_PASS=password
+      - RABBITMQ_QUEUE=healthcare_changes
+      - POSTGRES_HOST=postgresql
+      - POSTGRES_DB=healthcare
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on:
+      - rabbitmq
+      - postgresql
+      - redis
+
+  # Inference Pipeline (FastAPI)
+  inference_pipeline:
+    build:
+      context: .
+      dockerfile: inference_pipeline/Dockerfile
+    container_name: healthcare_inference
+    restart: unless-stopped
+    environment:
+      - POSTGRES_HOST=postgresql
+      - POSTGRES_DB=healthcare
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPIK_API_KEY=${OPIK_API_KEY}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgresql
+      - redis
+
+volumes:
+  mongodb_data:
+  postgresql_data:
+  rabbitmq_data:
+  redis_data:
